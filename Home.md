@@ -471,3 +471,147 @@ if __name__ == "__main__":
 - **Error Handling**: Enhance error handling to manage issues that may arise during cluster creation.
 
 This approach ensures that you clone an Aurora cluster into an Aurora Serverless v2 setup, leveraging the auto-scaling capabilities and on-demand nature of Serverless v2.
+
+
+If you want to adjust the `get_session` function to receive only an AWS profile name, you can simplify the session creation process. This approach uses the AWS credentials and configuration set up in your AWS CLI profiles, which are managed in the `~/.aws/config` and `~/.aws/credentials` files.
+
+Here’s how you can modify your `get_session` function to use a profile name:
+
+### Updated `aws_config.py`
+
+```python
+# config/aws_config.py
+
+import boto3
+
+def get_session(profile_name=None, region_name=None):
+    """
+    Create and return a boto3 session using the specified profile.
+    """
+    session_params = {}
+    if profile_name:
+        session_params['profile_name'] = profile_name
+    if region_name:
+        session_params['region_name'] = region_name
+
+    return boto3.Session(**session_params)
+```
+
+### Explanation
+
+1. **Profile Name Handling**: The `profile_name` parameter is used to specify which AWS profile to use. This profile should be set up in your AWS CLI configuration files.
+
+2. **Region Name Handling**: Optionally specify a `region_name` if needed. If not provided, the region configured in the profile will be used.
+
+3. **Session Creation**: `boto3.Session(**session_params)` creates a session using the provided profile and region settings.
+
+### Example Usage
+
+Here's how you would use the updated `get_session` function in your service classes:
+
+```python
+# aws_services/rds_service.py
+
+from config.aws_config import get_session
+
+class RDSService:
+    def __init__(self, profile_name=None, region_name=None):
+        self.session = get_session(profile_name=profile_name, region_name=region_name)
+        self.rds_client = self.session.client('rds')
+
+    def create_aurora_cluster(self, cluster_id, db_instance_class, engine='aurora'):
+        """
+        Create an Aurora cluster.
+        """
+        response = self.rds_client.create_db_cluster(
+            DBClusterIdentifier=cluster_id,
+            Engine=engine,
+            MasterUsername='admin',
+            MasterUserPassword='password',  # You should use a secure way to handle passwords
+            DBInstanceClass=db_instance_class
+        )
+        return response
+
+    def describe_aurora_clusters(self):
+        """
+        Describe all Aurora clusters.
+        """
+        response = self.rds_client.describe_db_clusters()
+        return response['DBClusters']
+
+    def delete_aurora_cluster(self, cluster_id):
+        """
+        Delete an Aurora cluster.
+        """
+        response = self.rds_client.delete_db_cluster(
+            DBClusterIdentifier=cluster_id,
+            SkipFinalSnapshot=True  # You might want to handle final snapshot for data safety
+        )
+        return response
+
+    def describe_aurora_cluster(self, cluster_id):
+        """
+        Describe a specific Aurora cluster.
+        """
+        response = self.rds_client.describe_db_clusters(DBClusterIdentifier=cluster_id)
+        return response['DBClusters'][0] if response['DBClusters'] else None
+
+    def clone_aurora_serverless_v2_cluster(self, source_cluster_id, new_cluster_id, min_capacity, max_capacity, **kwargs):
+        """
+        Clone an Aurora cluster to a new Aurora Serverless v2 cluster.
+        """
+        # Fetch the source cluster's details
+        source_cluster = self.describe_aurora_cluster(source_cluster_id)
+        if not source_cluster:
+            raise ValueError(f"Source cluster {source_cluster_id} does not exist.")
+        
+        # Create the new Aurora Serverless v2 cluster
+        response = self.rds_client.create_db_cluster(
+            DBClusterIdentifier=new_cluster_id,
+            Engine=source_cluster['Engine'],
+            # Note: Aurora Serverless v2 does not support `MasterUsername` and `MasterUserPassword` settings
+            # For Serverless v2, you need to ensure the database is created with the necessary parameters and configurations.
+            EngineMode='serverless',
+            ScalingConfiguration={
+                'MinCapacity': min_capacity,
+                'MaxCapacity': max_capacity
+            },
+            # Optionally copy additional settings or configurations
+            **kwargs
+        )
+        return response
+```
+
+### Example of Usage in `main.py`
+
+```python
+# main.py
+
+from aws_services.rds_service import RDSService
+
+def main():
+    # Use your AWS profile name and optional region
+    profile_name = 'my-profile'
+    region_name = 'us-west-2'
+    
+    rds_service = RDSService(profile_name=profile_name, region_name=region_name)
+
+    # Clone an Aurora cluster to Serverless v2
+    response = rds_service.clone_aurora_serverless_v2_cluster(
+        source_cluster_id='source-cluster-id',
+        new_cluster_id='serverless-v2-cloned-cluster-id',
+        min_capacity=2,  # Adjust as needed
+        max_capacity=16  # Adjust as needed
+    )
+    print("Clone Serverless v2 Cluster Response:", response)
+
+if __name__ == "__main__":
+    main()
+```
+
+### Additional Considerations
+
+- **Profile Configuration**: Ensure that the AWS CLI profile you are using is correctly configured in `~/.aws/credentials` and `~/.aws/config`.
+- **Error Handling**: Implement additional error handling as needed to manage potential issues such as incorrect profile names or missing configurations.
+
+This updated approach ensures that your AWS session management is streamlined and uses existing AWS CLI profiles for authentication and configuration.
